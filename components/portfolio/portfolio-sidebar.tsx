@@ -106,10 +106,13 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
                     </Button>
                   </div>
                 ) : (
-                  <button
+                  <div
+                    role="button"
+                    tabIndex={0}
                     onClick={() => { onSelect(p.id); onMobileMenuClose?.() }}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(p.id); onMobileMenuClose?.() } }}
                     className={cn(
-                      'w-full text-left px-3 py-2 rounded-lg text-sm transition-colors group',
+                      'w-full text-left px-3 py-2 rounded-lg text-sm transition-colors group cursor-pointer',
                       isSelected
                         ? 'bg-primary/10 text-primary'
                         : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
@@ -138,7 +141,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
                         )}
                       </div>
                     </div>
-                  </button>
+                  </div>
                 )}
               </div>
             )
