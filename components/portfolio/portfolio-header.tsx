@@ -1,6 +1,5 @@
 'use client'
 
-import { useMemo } from 'react'
 import { formatUnits, MONEY_SCALE, type PortfolioSummary } from '@/lib/portfolio'
 import { cn } from '@/lib/cn'
 import { TrendingUp, TrendingDown } from 'lucide-react'

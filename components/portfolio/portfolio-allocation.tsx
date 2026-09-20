@@ -1,7 +1,6 @@
 'use client'
 
 import { useState } from 'react'
-import { cn } from '@/lib/cn'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { PortfolioSummary } from '@/lib/portfolio'
 

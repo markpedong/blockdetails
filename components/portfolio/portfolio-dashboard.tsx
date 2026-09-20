@@ -9,7 +9,7 @@ import { PortfolioAllocation } from '@/components/portfolio/portfolio-allocation
 import { HoldingsTable } from '@/components/portfolio/portfolio-holdings-table'
 import { TransactionForm } from '@/components/portfolio/transaction-form'
 import { useQuotes } from '@/components/portfolio-quotes'
-import { calculatePortfolio, getPortfolioTransactions } from '@/lib/portfolio'
+import { calculatePortfolio } from '@/lib/portfolio'
 import type { Coin } from '@/lib/crypto/types'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/cn'
@@ -79,7 +79,7 @@ export function PortfolioDashboard() {
       const s = calculatePortfolio(txs, quotes)
       return { name: p.name, value: s.marketValue ?? BigInt(0), color: p.color }
     })
-  }, [data.portfolios, data.transactions, quotes, getTransactions])
+  }, [data.portfolios, quotes, getTransactions])
 
   if (!ready) return <p className="text-sm text-muted-foreground" role="status">Loading portfolio…</p>
 

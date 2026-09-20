@@ -103,7 +103,9 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   }, [data, commit])
 
   const deletePortfolio = useCallback((id: string) => {
-    const { [id]: _removed, ...remainingTxs } = data.transactions
+    const remainingTxs = Object.fromEntries(
+      Object.entries(data.transactions).filter(([key]) => key !== id),
+    )
     const next: PortfolioData = {
       version: 2,
       portfolios: data.portfolios.filter(p => p.id !== id),
