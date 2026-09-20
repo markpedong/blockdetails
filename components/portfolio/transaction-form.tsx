@@ -50,7 +50,6 @@ export function TransactionForm({ open, onClose, onSave, initialTx, defaultAsset
     try {
       onSave(tx)
       onClose()
-      // Reset form
       if (!initialTx) {
         setAssetId('bitcoin'); setType('BUY'); setQuantity(''); setPrice(''); setFees('0')
         setDate(localDate(new Date())); setNotes('')
@@ -68,7 +67,7 @@ export function TransactionForm({ open, onClose, onSave, initialTx, defaultAsset
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-xs sm:col-span-2">
               Asset ID
-              <Input required value={assetId} maxLength={100} placeholder="bitcoin" onChange={e => setAssetId(e.target.value)} />
+              <Input value={assetId} maxLength={100} placeholder="bitcoin" onChange={e => setAssetId(e.target.value)} />
               <span className="block text-muted-foreground">Use the ID from the coin URL (bitcoin, not BTC).</span>
             </label>
             <label className="space-y-1 text-xs">
@@ -76,30 +75,30 @@ export function TransactionForm({ open, onClose, onSave, initialTx, defaultAsset
               <select
                 className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
                 value={type}
-                onChange={e => {
-                  const t = e.target.value as TransactionType
-                  setType(t)
-                  if (!['BUY', 'SELL', 'TRANSFER_IN'].includes(t)) setPrice('0')
-                }}
+                onChange={e => { setType(e.target.value as TransactionType) }}
               >
                 {TRANSACTION_TYPES.map(t => <option key={t} value={t}>{label(t)}</option>)}
               </select>
             </label>
             <label className="space-y-1 text-xs">
               Quantity
-              <Input required inputMode="decimal" value={quantity} placeholder="0.00" onChange={e => setQuantity(e.target.value)} />
+              <Input value={quantity} placeholder="0.00" onChange={e => setQuantity(e.target.value)} />
             </label>
             <label className="space-y-1 text-xs">
-              {type === 'TRANSFER_IN' ? 'Acquisition cost per unit (USD)' : 'Price per unit (USD)'}
-              <Input required={needsPrice} disabled={!needsPrice} inputMode="decimal" value={needsPrice ? price : '0'} placeholder="0.00" onChange={e => setPrice(e.target.value)} />
+              {needsPrice ? 'Price per unit (USD)' : 'Price per unit (USD, optional)'}
+              <Input
+                value={price}
+                placeholder="0.00"
+                onChange={e => setPrice(e.target.value)}
+              />
             </label>
             <label className="space-y-1 text-xs">
               Total fee (USD)
-              <Input inputMode="decimal" value={fees} onChange={e => setFees(e.target.value)} />
+              <Input value={fees} onChange={e => setFees(e.target.value)} />
             </label>
             <label className="space-y-1 text-xs">
               Date and time (local)
-              <Input type="datetime-local" step="0.001" value={date} onChange={e => setDate(e.target.value)} />
+              <Input type="datetime-local" value={date} onChange={e => setDate(e.target.value)} />
             </label>
             <label className="space-y-1 text-xs sm:col-span-2">
               Notes (optional)
