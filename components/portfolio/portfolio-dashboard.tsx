@@ -15,16 +15,20 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/cn'
 import { Plus, RefreshCw, Menu } from 'lucide-react'
 import { EmptyState } from '@/components/empty-state'
+import { Input } from '@/components/ui/input'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import type { PortfolioTransaction } from '@/lib/portfolio'
 
 export function PortfolioDashboard() {
-  const { data, ready, error, notice, getTransactions, addTransaction, updateTransaction, removeTransaction } = usePortfolio()
+  const { data, ready, error, notice, getTransactions, addTransaction, updateTransaction, removeTransaction, addPortfolio } = usePortfolio()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [showTxForm, setShowTxForm] = useState(false)
   const [editingTx, setEditingTx] = useState<PortfolioTransaction | null>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [coins, setCoins] = useState<Record<string, Coin>>({})
+  const [showCreateDialog, setShowCreateDialog] = useState(false)
+  const [newPortfolioName, setNewPortfolioName] = useState('')
 
   // Get transactions for the selected scope
   const transactions = useMemo(() => {
@@ -88,6 +92,43 @@ export function PortfolioDashboard() {
       <div className="text-center py-16 space-y-4">
         <EmptyState message="You don't have a portfolio yet." />
         <p className="text-sm text-muted-foreground">Create your first portfolio to start tracking assets.</p>
+        <Button onClick={() => setShowCreateDialog(true)}>
+          <Plus className="h-4 w-4 mr-2" /> Create Portfolio
+        </Button>
+        <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>Create Portfolio</DialogTitle></DialogHeader>
+            <div className="space-y-3 py-2">
+              <label className="space-y-1 text-sm">
+                Portfolio name
+                <Input
+                  value={newPortfolioName}
+                  onChange={e => setNewPortfolioName(e.target.value)}
+                  placeholder="e.g. Long-Term Holdings"
+                  autoFocus
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && newPortfolioName.trim()) {
+                      addPortfolio(newPortfolioName.trim())
+                      setNewPortfolioName('')
+                      setShowCreateDialog(false)
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => { setShowCreateDialog(false); setNewPortfolioName('') }}>Cancel</Button>
+              <Button
+                disabled={!newPortfolioName.trim()}
+                onClick={() => {
+                  addPortfolio(newPortfolioName.trim())
+                  setNewPortfolioName('')
+                  setShowCreateDialog(false)
+                }}
+              >Create</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
     )
   }
