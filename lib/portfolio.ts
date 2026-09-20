@@ -181,7 +181,7 @@ export function calculatePortfolio(input: readonly PortfolioTransaction[], quote
 
 export function serializePortfolioData(data: PortfolioData): string {
   // Validate all transactions before serializing
-  for (const [pid, txs] of Object.entries(data.transactions)) {
+  for (const txs of Object.values(data.transactions)) {
     validateTransactions(txs)
     calculatePortfolio(txs)
   }
@@ -249,7 +249,7 @@ export function loadPortfolioData(storage: Pick<Storage, 'getItem' | 'removeItem
   return { data: parsePortfolioData(raw), raw }
 }
 
-export function savePortfolioData(storage: Pick<Storage, 'getItem' | 'setItem'>, data: PortfolioData, expectedRaw: string | null): string {
+export function savePortfolioData(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, data: PortfolioData, expectedRaw: string | null): string {
   const raw = serializePortfolioData(data)
   if (storage.getItem(PORTFOLIO_KEY) !== expectedRaw) throw new Error('Portfolio changed in another tab. Reload before making changes.')
   storage.setItem(PORTFOLIO_KEY, raw)

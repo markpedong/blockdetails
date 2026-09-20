@@ -5,7 +5,6 @@ import {
   loadPortfolioData,
   savePortfolioData,
   createPortfolio,
-  getPortfolioTransactions,
   type PortfolioData,
   type Portfolio,
   type PortfolioTransaction,
@@ -104,7 +103,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   }, [data, commit])
 
   const deletePortfolio = useCallback((id: string) => {
-    const {[id]: _, ...remainingTxs} = data.transactions
+    const { [id]: _removed, ...remainingTxs } = data.transactions
     const next: PortfolioData = {
       version: 2,
       portfolios: data.portfolios.filter(p => p.id !== id),

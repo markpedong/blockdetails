@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useMemo } from 'react'
-import { formatUnits, MONEY_SCALE, QUANTITY_SCALE, formatUnits as formatQty, type PortfolioSummary } from '@/lib/portfolio'
+import { formatUnits, MONEY_SCALE, QUANTITY_SCALE, type PortfolioSummary } from '@/lib/portfolio'
 import { cn } from '@/lib/cn'
 import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react'
 import Link from 'next/link'

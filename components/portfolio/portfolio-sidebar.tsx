@@ -2,14 +2,11 @@
 
 import { useState } from 'react'
 import { usePortfolio } from '@/components/portfolio-provider'
-import { formatUnits, MONEY_SCALE, calculatePortfolio, getPortfolioTransactions } from '@/lib/portfolio'
 import { cn } from '@/lib/cn'
-import { Plus, Pencil, Trash2, Check, X, FolderPlus } from 'lucide-react'
+import { Plus, Pencil, Trash2, Check, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-
-const money = (v: bigint | null) => v === null ? '—' : `$${formatUnits(v, MONEY_SCALE, 2)}`
 
 type SidebarProps = {
   selectedId: string | null  // null = Overview
@@ -87,8 +84,6 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
 
         <div className="space-y-1">
           {data.portfolios.map(p => {
-            const txs = getPortfolioTransactions(data, p.id)
-            // We'll compute value later via quotes; for now show tx count
             const isSelected = selectedId === p.id
             const isEditing = editingId === p.id
 
@@ -179,7 +174,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
         <DialogContent>
           <DialogHeader><DialogTitle>Delete Portfolio</DialogTitle></DialogHeader>
           <p className="text-sm text-muted-foreground py-2">
-            This will permanently delete "{data.portfolios.find(p => p.id === confirmDeleteId)?.name}" and all its transactions. This cannot be undone.
+            This will permanently delete &ldquo;{data.portfolios.find(p => p.id === confirmDeleteId)?.name}&rdquo; and all its transactions. This cannot be undone.
           </p>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmDeleteId(null)}>Cancel</Button>

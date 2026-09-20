@@ -9,29 +9,26 @@ import { PortfolioAllocation } from '@/components/portfolio/portfolio-allocation
 import { HoldingsTable } from '@/components/portfolio/portfolio-holdings-table'
 import { TransactionForm } from '@/components/portfolio/transaction-form'
 import { useQuotes } from '@/components/portfolio-quotes'
-import { calculatePortfolio, getPortfolioTransactions, MONEY_SCALE, formatUnits } from '@/lib/portfolio'
+import { calculatePortfolio, getPortfolioTransactions } from '@/lib/portfolio'
 import type { Coin } from '@/lib/crypto/types'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/cn'
 import { Plus, RefreshCw, Menu } from 'lucide-react'
-import { ErrorState } from '@/components/error-state'
 import { EmptyState } from '@/components/empty-state'
 import type { PortfolioTransaction } from '@/lib/portfolio'
 
 export function PortfolioDashboard() {
-  const { data, ready, blocked, error, notice, setError, setNotice, getTransactions, addTransaction, updateTransaction, removeTransaction } = usePortfolio()
+  const { data, ready, error, notice, getTransactions, addTransaction, updateTransaction, removeTransaction } = usePortfolio()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [showTxForm, setShowTxForm] = useState(false)
   const [editingTx, setEditingTx] = useState<PortfolioTransaction | null>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [coins, setCoins] = useState<Record<string, Coin>>({})
 
   // Get transactions for the selected scope
   const transactions = useMemo(() => {
-    if (selectedId === null) {
-      // Overview: all transactions
-      return Object.values(data.transactions).flat()
-    }
+    if (selectedId === null) return Object.values(data.transactions).flat()
     return getTransactions(selectedId)
   }, [data.transactions, selectedId, getTransactions])
 
@@ -46,39 +43,26 @@ export function PortfolioDashboard() {
   const { quotes, loading: quotesLoading, error: quotesError, refresh: refreshQuotes } = useQuotes(assetIds, refreshKey)
 
   // Calculate portfolio summary
-  const summary = useMemo(() => {
-    return calculatePortfolio(transactions, quotes)
-  }, [transactions, quotes])
+  const summary = useMemo(() => calculatePortfolio(transactions, quotes), [transactions, quotes])
 
   // Fetch coin metadata for display
-  const [coins, setCoins] = useState<Record<string, Coin>>({})
-  const [coinsLoading, setCoinsLoading] = useState(false)
-
   const fetchCoins = useCallback(async (ids: string[]) => {
     if (ids.length === 0) { setCoins({}); return }
-    setCoinsLoading(true)
-    try {
-      const results = await Promise.allSettled(
-        ids.map(async id => {
-          const res = await fetch(`/api/coins/${encodeURIComponent(id)}`)
-          if (!res.ok) throw new Error(`Failed: ${id}`)
-          const json = await res.json()
-          return json.data as Coin
-        })
-      )
-      const coinMap: Record<string, Coin> = {}
-      for (const r of results) {
-        if (r.status === 'fulfilled') coinMap[r.value.id] = r.value
-      }
-      setCoins(coinMap)
-    } catch {
-      // Partial failure is OK
-    } finally {
-      setCoinsLoading(false)
+    const results = await Promise.allSettled(
+      ids.map(async id => {
+        const res = await fetch(`/api/coins/${encodeURIComponent(id)}`)
+        if (!res.ok) throw new Error(`Failed: ${id}`)
+        const json = await res.json()
+        return json.data as Coin
+      })
+    )
+    const coinMap: Record<string, Coin> = {}
+    for (const r of results) {
+      if (r.status === 'fulfilled') coinMap[r.value.id] = r.value
     }
+    setCoins(coinMap)
   }, [])
 
-  // Fetch coins when asset IDs change
   useEffect(() => {
     fetchCoins(assetIds)
   }, [assetIds, fetchCoins])
@@ -184,6 +168,57 @@ export function PortfolioDashboard() {
           />
         </div>
 
+        {/* Transactions list */}
+        <div className="rounded-lg border bg-card p-4">
+          <h2 className="text-sm font-semibold mb-3">Transactions <span className="text-muted-foreground font-normal">({transactions.length})</span></h2>
+          {transactions.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No transactions yet. Add one above to start tracking.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <caption className="sr-only">Transactions for this portfolio</caption>
+                <thead>
+                  <tr className="border-b text-left text-xs text-muted-foreground">
+                    {['Date', 'Asset', 'Type', 'Quantity', 'Price', 'Fee', 'Notes', 'Actions'].map(h => (
+                      <th key={h} scope="col" className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...transactions].sort((a, b) => b.date.localeCompare(a.date)).map(t => (
+                    <tr key={t.id} className="border-b last:border-0 hover:bg-muted/30">
+                      <td className="whitespace-nowrap px-2 py-2 text-xs">{new Date(t.date).toLocaleDateString()}</td>
+                      <td className="px-2 py-2 font-medium">{t.assetId}</td>
+                      <td className="px-2 py-2 text-xs">{t.type.replaceAll('_', ' ')}</td>
+                      <td className="px-2 py-2 tabular-nums">{t.quantity}</td>
+                      <td className="px-2 py-2 tabular-nums">{parseFloat(t.price) > 0 ? `$${parseFloat(t.price).toLocaleString()}` : '—'}</td>
+                      <td className="px-2 py-2 tabular-nums">${parseFloat(t.fees).toFixed(2)}</td>
+                      <td className="px-2 py-2 max-w-[12rem] truncate text-xs text-muted-foreground">{t.notes || '—'}</td>
+                      <td className="px-2 py-2">
+                        <div className="flex gap-1">
+                          <Button variant="outline" size="sm" className="h-6 px-2 text-xs"
+                            onClick={() => { setEditingTx(t); setShowTxForm(true) }}
+                            aria-label={`Edit ${t.type} ${t.assetId}`}
+                          >Edit</Button>
+                          <Button variant="outline" size="sm" className="h-6 px-2 text-xs text-destructive hover:text-destructive"
+                            onClick={() => {
+                              const pid = selectedId ?? data.portfolios[0].id
+                              if (window.confirm(`Delete ${t.type.replaceAll('_', ' ')} of ${t.quantity} ${t.assetId}? This cannot be undone.`)) {
+                                removeTransaction(pid, t.id)
+                              }
+                            }}
+                            aria-label={`Delete ${t.type} ${t.assetId}`}
+                          >Delete</Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
         {/* Transaction form dialog */}
         <TransactionForm
           open={showTxForm}
@@ -201,5 +236,3 @@ export function PortfolioDashboard() {
     </div>
   )
 }
-
-

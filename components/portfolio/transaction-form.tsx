@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { TRANSACTION_TYPES, type PortfolioTransaction, type TransactionType } from '@/lib/portfolio'
-import { cn } from '@/lib/cn'
 
 const label = (type: string) => type.replaceAll('_', ' ')
 const localDate = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 23)

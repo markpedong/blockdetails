@@ -1,13 +1,12 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { formatPrice } from '@/lib/utils'
 import { ErrorState } from '@/components/error-state'
-import { cn } from '@/lib/cn'
 import type { PortfolioTransaction } from '@/lib/portfolio'
 
 type RangeKey = '24h' | '7d' | '30d' | '90d'
@@ -72,7 +71,7 @@ export function PortfolioHistoryChart({ transactions, assetIds }: HistoryChartPr
         if (sampleTimestamps.length === 0) { setData([]); setLoading(false); return }
 
         const points: ChartPoint[] = []
-        let holdings = new Map<string, number>()  // assetId -> quantity
+        const holdings = new Map<string, number>()  // assetId -> quantity
         let txIdx = 0
 
         for (const ts of sampleTimestamps) {
