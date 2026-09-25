@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 import { CryptoError } from './core'
 
 export async function respond<T>(load: () => Promise<T>) {
-  try { return NextResponse.json({ data: await load() }) }
+  try { return NextResponse.json({ data: await load() }, { headers: { 'Cache-Control': 'no-store' } }) }
   catch (error) {
     const status = error instanceof CryptoError && [400, 404].includes(error.status) ? error.status : 503
     return NextResponse.json({ error: {
