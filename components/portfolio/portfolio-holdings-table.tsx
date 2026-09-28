@@ -15,12 +15,21 @@ type HoldingsTableProps = {
   coins: Record<string, Coin>
   showPortfolioColumn?: boolean
   portfolioBreakdown?: Record<string, { name: string; color: string }[]>
+  onSelectAsset: (id: string) => void
+  privacyMode?: boolean
 }
 
-const money = (v: bigint | null) => v === null ? '—' : `$${formatUnits(v, MONEY_SCALE, 2)}`
-const qty = (v: bigint) => formatUnits(v, QUANTITY_SCALE, 6).replace(/\.?0+$/, '') || '0'
+const money = (v: bigint | null, privacy = false) => {
+  if (v === null) return '—'
+  if (privacy) return '••••'
+  return `$${formatUnits(v, MONEY_SCALE, 2)}`
+}
+const qty = (v: bigint, privacy = false) => {
+  if (privacy) return '••••'
+  return formatUnits(v, QUANTITY_SCALE, 6).replace(/\.?0+$/, '') || '0'
+}
 
-export function HoldingsTable({ summary, coins, showPortfolioColumn }: HoldingsTableProps) {
+export function HoldingsTable({ summary, coins, showPortfolioColumn, portfolioBreakdown, onSelectAsset, privacyMode = false }: HoldingsTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('value')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
 
@@ -78,6 +87,8 @@ export function HoldingsTable({ summary, coins, showPortfolioColumn }: HoldingsT
               </button>
             </th>
             <th scope="col" className="px-2 py-2 font-medium text-right">Price</th>
+            <th scope="col" className="px-2 py-2 font-medium text-right">Average acquisition</th>
+            <th scope="col" className="px-2 py-2 font-medium text-right">Total P&amp;L</th>
             <th scope="col" className="px-2 py-2 font-medium text-right">1h %</th>
             <th scope="col" className="px-2 py-2 font-medium text-right">24h %</th>
             <th scope="col" className="px-2 py-2 font-medium text-right">7d %</th>
@@ -99,24 +110,27 @@ export function HoldingsTable({ summary, coins, showPortfolioColumn }: HoldingsT
             return (
               <tr key={h.assetId} className="border-b last:border-0 hover:bg-muted/30">
                 <td className="px-2 py-3">
-                  <Link href={`/cryptocurrency/${h.assetId}`} className="hover:underline">
+                  <button onClick={() => { onSelectAsset(h.assetId); document.getElementById('portfolio-transactions')?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }} className="text-left hover:underline" aria-label={`View ${h.assetId} position`}>
                     <CoinIdentity
                       name={coin?.name ?? h.assetId}
                       symbol={coin?.symbol}
                       image={coin?.image}
                       size="sm"
                     />
-                  </Link>
+                  </button>
+                  <Link href={`/cryptocurrency/${h.assetId}`} className="text-xs text-muted-foreground underline">Coin details</Link>
                 </td>
                 {showPortfolioColumn && (
                   <td className="px-2 py-3">
-                    <span className="text-xs text-muted-foreground">All</span>
+                    <span className="text-xs text-muted-foreground">{portfolioBreakdown?.[h.assetId]?.map(p => p.name).join(', ') || '—'}</span>
                   </td>
                 )}
                 <td className="px-2 py-3 text-right">{h.allocation ?? '—'}%</td>
                 <td className="px-2 py-3 text-right">
                   {coin?.current_price != null ? `$${coin.current_price.toLocaleString()}` : '—'}
                 </td>
+                <td className="px-2 py-3 text-right">{money(h.averageCost, privacyMode)}</td>
+                <td className="px-2 py-3 text-right">{money(h.unrealized === null ? null : h.realized + h.unrealized, privacyMode)}<span className="block text-xs text-muted-foreground">{privacyMode ? '••••' : h.profitPercent === null ? '—' : `${h.profitPercent}%`}</span></td>
                 <td className={cn('px-2 py-3 text-right', (coin?.price_change_percentage_1h_in_currency ?? 0) >= 0 ? 'text-green-600' : 'text-red-600')}>
                   {coin?.price_change_percentage_1h_in_currency != null ? `${coin.price_change_percentage_1h_in_currency.toFixed(2)}%` : '—'}
                 </td>
@@ -126,8 +140,8 @@ export function HoldingsTable({ summary, coins, showPortfolioColumn }: HoldingsT
                 <td className={cn('px-2 py-3 text-right', (coin?.price_change_percentage_7d_in_currency ?? 0) >= 0 ? 'text-green-600' : 'text-red-600')}>
                   {coin?.price_change_percentage_7d_in_currency != null ? `${coin.price_change_percentage_7d_in_currency.toFixed(2)}%` : '—'}
                 </td>
-                <td className="px-2 py-3 text-right">{qty(h.quantity)}</td>
-                <td className="px-2 py-3 text-right font-medium">{money(h.marketValue)}</td>
+                <td className="px-2 py-3 text-right">{qty(h.quantity, privacyMode)}</td>
+                <td className="px-2 py-3 text-right font-medium">{money(h.marketValue, privacyMode)}</td>
               </tr>
             )
           })}

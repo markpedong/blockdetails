@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   calculatePortfolio,
+  transactionTotal,
+  portfolioHistory,
   parsePortfolioData,
   serializePortfolioData,
   loadPortfolioData,
@@ -9,6 +11,7 @@ import {
   formatUnits,
   MONEY_SCALE,
   QUANTITY_SCALE,
+  aggregateHoldings,
   type PortfolioData,
   type PortfolioTransaction,
 } from '../lib/portfolio.ts'
@@ -117,8 +120,8 @@ test('saved JSON round trips all seven transaction types with decimal strings an
   const storedV1: string | null = null
   const storage = {
     getItem: (k: string) => k === 'blockdetails_portfolio_v1' ? storedV1 : stored,
-    setItem: (_key: string, value: string) => { stored = value },
-    removeItem: (_key: string) => { /* noop for test */ },
+    setItem: (_k: string, value: string) => { stored = value },
+    removeItem: () => { /* noop for test */ },
   }
   const raw = savePortfolioData(storage, data, null)
   const loaded = loadPortfolioData(storage)
@@ -156,17 +159,18 @@ test('zero-cost reward return percentage is undefined and a falling price shows 
 })
 
 test('corrupt data and storage exceptions never silently become an editable empty portfolio', () => {
-  assert.throws(() => loadPortfolioData({ getItem: (_k: string) => '{', removeItem: (_k: string) => {} }))
-  assert.throws(() => loadPortfolioData({ getItem: (_k: string) => { throw new Error('blocked') }, removeItem: (_k: string) => {} }), /blocked/)
+  const noop = () => {}
+  assert.throws(() => loadPortfolioData({ getItem: () => '{', setItem: noop, removeItem: noop }))
+  assert.throws(() => loadPortfolioData({ getItem: () => { throw new Error('blocked') }, setItem: noop, removeItem: noop }), /blocked/)
   assert.deepEqual(
-    loadPortfolioData({ getItem: (_k: string) => null, removeItem: (_k: string) => {} }),
+    loadPortfolioData({ getItem: () => null, setItem: noop, removeItem: noop }),
     { data: { version: 2, portfolios: [], transactions: {} }, raw: null },
   )
-  let saved = 'previous'
+  const saved = 'previous'
   assert.throws(() => savePortfolioData({
-    getItem: (_k: string) => saved,
-    setItem: (_k: string, _v: string) => { throw new Error('quota') },
-    removeItem: (_k: string) => {},
+    getItem: () => saved,
+    setItem: () => { throw new Error('quota') },
+    removeItem: noop,
   }, singlePortfolio([tx('a', 'BUY', '1')]), 'previous'), /quota/)
   assert.equal(saved, 'previous')
 })
@@ -226,4 +230,158 @@ test('overview aggregation combines holdings across portfolios', () => {
   const summary = calculatePortfolio(allTxs, { bitcoin: '150' })
   assert.equal(summary.holdings.length, 1)
   assert.equal(dollars(summary.marketValue!), '225.00')
+})
+
+test('migration prefers existing valid v2 over v1', () => {
+  const v1Json = JSON.stringify({ version: 1, currency: 'USD', transactions: [tx('a', 'BUY', '1', '100')] })
+  const v2Data: PortfolioData = {
+    version: 2,
+    portfolios: [{ id: 'p1', name: 'Existing', color: '#f97316', createdAt: '2026-01-01T00:00:00.000Z' }],
+    transactions: { p1: [tx('b', 'BUY', '2', '50')] },
+  }
+  const v2Json = serializePortfolioData(v2Data)
+  const stored: Record<string, string | null> = { 'blockdetails_portfolio_v1': v1Json, 'blockdetails_portfolio_v2': v2Json }
+  const storage = {
+    getItem: (k: string) => stored[k] ?? null,
+    setItem: (k: string, v: string) => { stored[k] = v },
+    removeItem: (k: string) => { stored[k] = null },
+  }
+  const result = loadPortfolioData(storage)
+  assert.equal(result.data.portfolios[0].name, 'Existing')
+  assert.equal(result.data.transactions.p1.length, 1)
+  assert.equal(result.data.transactions.p1[0].id, 'b')
+  // Existing v2 takes precedence; leave the older envelope untouched.
+  assert.equal(stored['blockdetails_portfolio_v1'], v1Json)
+})
+
+test('migration persists v2 before retiring v1', () => {
+  const v1Json = JSON.stringify({ version: 1, currency: 'USD', transactions: [tx('a', 'BUY', '1', '100')] })
+  const stored: Record<string, string | null> = { 'blockdetails_portfolio_v1': v1Json }
+  const storage = {
+    getItem: (k: string) => stored[k] ?? null,
+    setItem: (k: string, v: string) => { stored[k] = v },
+    removeItem: (k: string) => { stored[k] = null },
+  }
+  const result = loadPortfolioData(storage)
+  // v2 should be persisted
+  assert.ok(stored['blockdetails_portfolio_v2'] !== null)
+  assert.equal(result.data.portfolios.length, 1)
+  // v1 should be removed after successful v2 write
+  assert.equal(stored['blockdetails_portfolio_v1'], null)
+})
+
+test('independent portfolio accounting: Overview aggregates per-portfolio results', () => {
+  // Portfolio A: buy 1 BTC at $100, sell at $300
+  // Portfolio B: buy 1 BTC at $200 before A's sale
+  // At $300 quote: A has $200 realized, B has $100 unrealized
+  const data: PortfolioData = {
+    version: 2,
+    portfolios: [
+      { id: 'p1', name: 'A', color: '#f97316', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'p2', name: 'B', color: '#3b82f6', createdAt: '2026-01-02T00:00:00.000Z' },
+    ],
+    transactions: {
+      p1: [tx('a', 'BUY', '1', '100', '0', '2026-01-01T00:00:00.000Z'), tx('b', 'SELL', '1', '300', '0', '2026-01-03T00:00:00.000Z')],
+      p2: [tx('c', 'BUY', '1', '200', '0', '2026-01-02T00:00:00.000Z')],
+    },
+  }
+  // Calculate each portfolio independently
+  const summaryA = calculatePortfolio(data.transactions.p1, { bitcoin: '300' })
+  const summaryB = calculatePortfolio(data.transactions.p2, { bitcoin: '300' })
+  // A: realized = 300 - 100 = 200, unrealized = 0 (sold)
+  assert.equal(dollars(summaryA.realized), '200.00')
+  assert.equal(dollars(summaryA.unrealized!), '0.00')
+  // B: unrealized = 300 - 200 = 100
+  assert.equal(dollars(summaryB.realized), '0.00')
+  assert.equal(dollars(summaryB.unrealized!), '100.00')
+  // Overview should aggregate: 200 realized + 100 unrealized = 300 total
+  const overview = aggregateHoldings(data, { bitcoin: '300' })
+  assert.equal(dollars(overview.realized), '200.00')
+  assert.equal(dollars(overview.unrealized!), '100.00')
+  assert.equal(dollars(overview.totalProfit!), '300.00')
+})
+
+test('v2 validation rejects invalid ownership, metadata, duplicate portfolios and oversells', () => {
+  const valid = singlePortfolio([tx('a', 'BUY', '1', '100')])
+  const invalid = [
+    { ...valid, portfolios: [...valid.portfolios, ...valid.portfolios] },
+    { ...valid, portfolios: [{ ...valid.portfolios[0], color: 'red' }] },
+    { ...valid, portfolios: [{ ...valid.portfolios[0], createdAt: 'invalid' }] },
+    { ...valid, portfolios: [{ ...valid.portfolios[0], name: ' ' }] },
+    { ...valid, transactions: { orphan: valid.transactions.p1 } },
+    { ...valid, transactions: {} },
+    { ...valid, transactions: [] },
+    singlePortfolio([tx('s', 'SELL', '1', '200')]),
+  ]
+  for (const data of invalid) assert.throws(() => parsePortfolioData(JSON.stringify(data)))
+})
+
+test('migration preserves original data on write/verification failure and saves after reload', () => {
+  const v1 = JSON.stringify({ version: 1, currency: 'USD', transactions: [tx('a', 'BUY', '1', '100')] })
+  for (const fail of ['throw', 'silent', 'ok']) {
+    const map = new Map([['blockdetails_portfolio_v1', v1]])
+    const storage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => { if (fail === 'throw') throw new Error('quota'); if (fail === 'ok') map.set(k, v) },
+      removeItem: (k: string) => { map.delete(k) },
+    }
+    if (fail !== 'ok') {
+      assert.throws(() => loadPortfolioData(storage))
+      assert.equal(map.get('blockdetails_portfolio_v1'), v1)
+    } else {
+      const loaded = loadPortfolioData(storage)
+      assert.equal(savePortfolioData(storage, loaded.data, loaded.raw), loaded.raw)
+      assert.deepEqual(loadPortfolioData(storage).data, loaded.data)
+    }
+  }
+})
+
+test('existing compact v2 retains exact concurrency token and corrupt v2 is preserved', () => {
+  const raw = JSON.stringify(singlePortfolio([]))
+  const map = new Map([['blockdetails_portfolio_v2', raw], ['blockdetails_portfolio_v1', 'older data']])
+  const storage = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v) }, removeItem: (k: string) => { map.delete(k) } }
+  const loaded = loadPortfolioData(storage)
+  assert.equal(loaded.raw, raw)
+  assert.doesNotThrow(() => savePortfolioData(storage, loaded.data, loaded.raw))
+  map.set('blockdetails_portfolio_v2', '{corrupt')
+  assert.throws(() => loadPortfolioData(storage))
+  assert.equal(map.get('blockdetails_portfolio_v2'), '{corrupt')
+  assert.equal(map.get('blockdetails_portfolio_v1'), 'older data')
+})
+
+test('invalid restore and concurrent saves preserve the current envelope', () => {
+  let raw = serializePortfolioData(singlePortfolio([]))
+  const storage = { getItem: () => raw, setItem: (_k: string, value: string) => { raw = value }, removeItem: () => {} }
+  const before = raw
+  assert.throws(() => savePortfolioData(storage, singlePortfolio([tx('s', 'SELL', '1')]), raw))
+  assert.equal(raw, before)
+  assert.throws(() => savePortfolioData(storage, singlePortfolio([]), 'outdated'), /another tab/)
+  assert.equal(raw, before)
+})
+
+test('transaction previews use exact decimals, subtract sell fees and permit zero basis', () => {
+  assert.equal(dollars(transactionTotal('SELL', '2', '100', '3')), '197.00')
+  assert.equal(dollars(transactionTotal('BUY', '2', '100', '3')), '203.00')
+  assert.equal(dollars(transactionTotal('REWARD', '2', '0', '3')), '3.00')
+  assert.equal(transactionTotal('BUY', '0.000000000000000001', '0.000000000000000001', '0'), BigInt(1))
+  assert.throws(() => transactionTotal('BUY', 'NaN', '1', '0'))
+})
+
+test('history includes full exits and never uses future or stale prices', () => {
+  const start = Date.parse('2026-01-01T00:00:00.000Z')
+  const buy = tx('a', 'BUY', '1', '100')
+  const sell = tx('b', 'SELL', '1', '120', '0', new Date(start + 2000).toISOString())
+  const history = portfolioHistory([buy, sell], { bitcoin: [[start + 1000, 100]] }, start, start + 4000, 1500)
+  assert.equal(history[0].value, null, 'no future quote for the opening balance')
+  assert.equal(history.find(p => p.timestamp === start + 1000)?.value, 100)
+  assert.equal(history.find(p => p.timestamp === start + 2000)?.value, 0)
+  assert.equal(history.at(-1)?.value, 0, 'exited holdings need no prices')
+  assert.equal(portfolioHistory([buy], { bitcoin: [[start, 100]] }, start, start + 4000, 1500).at(-1)?.value, null)
+})
+
+test('history missing one held asset makes the whole sample unavailable', () => {
+  const start = Date.parse('2026-01-01T00:00:00.000Z')
+  const txs = [tx('a', 'BUY', '1', '100'), { ...tx('b', 'BUY', '1', '100'), assetId: 'ethereum' }]
+  assert.equal(portfolioHistory(txs, { bitcoin: [[start, 100]] }, start, start + 1000)[0].value, null)
+  assert.equal(portfolioHistory(txs, { bitcoin: [[start, 100]], ethereum: [[start, 200]] }, start, start + 1000)[0].value, 300)
 })

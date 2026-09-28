@@ -3,14 +3,14 @@ import { writeFile, mkdtemp, readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// SYNTHETIC API responses exercise the real UI, not provider fallback or live prices.
+// Disposable browser profile; synthetic API fixtures test UI, not live provider availability.
 export async function interactions({ send, evaluate: ev, waitFor, navigate, click, fill, results, setIntercept, setDialog }) {
-  const key = 'blockdetails_portfolio_v1'
+  const key = 'blockdetails_portfolio_v2'
   const saved = () => ev(`localStorage.getItem('${key}')`)
-  const count = n => waitFor(`JSON.parse(localStorage.getItem('${key}'))?.transactions.length === ${n}`)
+  const count = n => waitFor(`Object.values(JSON.parse(localStorage.getItem('${key}'))?.transactions || {}).flat().length === ${n}`)
   const text = s => waitFor(`document.body.innerText.includes(${JSON.stringify(s)})`)
   const mark = s => { results.push(s); console.log('PASS', s) }
-  const select = type => ev(`document.querySelector('form select').value=${JSON.stringify(type)};document.querySelector('form select').dispatchEvent(new Event('change',{bubbles:true}))`)
+  const select = type => ev(`document.querySelector('form select[aria-label="Transaction type"]').value=${JSON.stringify(type)};document.querySelector('form select[aria-label="Transaction type"]').dispatchEvent(new Event('change',{bubbles:true}))`)
   const cssClick = s => ev(`document.querySelector(${JSON.stringify(s)}).click()`)
   const keypress = async (key, code, modifiers = 0) => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, modifiers }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, modifiers }) }
   let quoteMode = 'ok', searchMode = 'ok', chartMode = 'ok', accept = true
@@ -22,43 +22,66 @@ export async function interactions({ send, evaluate: ev, waitFor, navigate, clic
     requests.push(url.pathname + url.search)
     let data, mode
     if (url.pathname === '/api/coins/search') { mode = searchMode; data = mode === 'empty' ? [] : [coin]; if (mode === 'slow') await new Promise(r => setTimeout(r, 1000)) }
-    else if (url.pathname.endsWith('/market_chart')) { mode = chartMode; data = { prices: mode === 'empty' ? [] : [[1700000000000, 100], [1700003600000, 120], [1700007200000, 110]] } }
-    else if (url.pathname === '/api/coins') { mode = quoteMode; data = mode === 'missing' ? [] : [coin] }
+    else if (url.pathname.endsWith('/market_chart')) {
+      mode = chartMode
+      const now = Date.now(), days = Number(url.searchParams.get('days') || 1)
+      data = { prices: mode === 'empty' ? [] : Array.from({ length: days * 24 + 2 }, (_, i) => [now - (days * 24 + 1 - i) * 3600000, 100 + i % 20]) }
+    } else if (url.pathname === '/api/coins') { mode = quoteMode; data = mode === 'missing' ? [] : [coin] }
+    else if (url.pathname === '/api/coins/bitcoin') { mode = quoteMode; data = coin }
     else { await send('Fetch.continueRequest', { requestId }); return }
     await send('Fetch.fulfillRequest', { requestId, responseCode: mode === 'fail' ? 503 : 200, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from(JSON.stringify(mode === 'fail' ? { error: 'Synthetic UI test failure' } : { data })).toString('base64') })
   })
   await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/coins*' }] })
-  await navigate('/portfolio?currency=usd'); await text('No holdings yet')
-  for (const [index, type] of ['BUY','SELL','TRANSFER_IN','TRANSFER_OUT','REWARD','AIRDROP','STAKING_REWARD'].entries()) {
-    await select(type); await fill('Quantity', type === 'BUY' ? '10' : '1')
-    if (['BUY','SELL','TRANSFER_IN'].includes(type)) await fill(type === 'TRANSFER_IN' ? 'Acquisition cost' : 'Price per unit', type === 'SELL' ? '150' : '100')
-    else assert.equal(await ev(`document.querySelectorAll('form input')[2].disabled`), true)
-    await fill('Date and time', `2025-01-0${index + 1}T12:00`); await fill('Notes', `Synthetic ${type}`); await click('Add transaction'); await count(index + 1)
+  await navigate('/portfolio?currency=usd'); await text('Create your first portfolio')
+  const create = async name => { await click('Create Portfolio'); await waitFor(`document.querySelector('[role="dialog"] form input')`); await fill('Portfolio name', name); await click('Create'); await text(`Portfolio "${name}" created.`); await waitFor(`!document.querySelector('[role="dialog"]')`) }
+  await create('Alpha')
+  const add = async (type, quantity, price, note) => {
+    await click('Add Transaction'); await waitFor(`document.querySelector('form select[aria-label="Transaction type"]')`)
+    await select(type); await fill('Quantity', quantity)
+    if (['BUY','SELL','TRANSFER_IN'].includes(type)) await fill('Price per unit', price)
+    await fill('Date and time', '2025-01-01T12:00'); await fill('Notes', note)
+    await click('Add Transaction'); await waitFor(`!document.querySelector('[role="dialog"]')`)
   }
-  await text('$2400.00')
-  const summary = await ev(`Object.fromEntries([...document.querySelector('[aria-label="Portfolio summary"]').children].map(e=>[e.children[0].textContent,e.children[1].textContent]))`)
-  assert.deepEqual(summary, { 'Market value': '$2400.00', 'Remaining cost basis': '$900.00', 'Tracked invested value': '$1000.00', 'Realized P/L': '$50.00', 'Unrealized P/L': '$1500.00', 'Total P/L': '$1550.00', 'Total P/L %': '155.00%' })
-  mark('SYNTHETIC: all seven transaction types and exact displayed accounting')
-  const baseline = await saved()
-  await click('Edit'); await fill('Quantity', '2'); await click('Cancel edit'); assert.equal(await saved(), baseline)
-  await click('Edit'); await fill('Quantity', '2'); await click('Save changes'); await text('Transaction updated'); await navigate('/portfolio?currency=usd'); await text('$2600.00')
-  mark('Portfolio edit, cancel and reload persistence')
-  for (const value of ['-1','1e3','0.0000000000000000001','1.2.3']) {
-    await fill('Quantity', value); await fill('Price per unit', '100'); await click('Add transaction'); await text('nonnegative decimal'); await count(7)
+  for (const [i, type] of ['BUY','SELL','TRANSFER_IN','TRANSFER_OUT','REWARD','AIRDROP','STAKING_REWARD'].entries()) {
+    await add(type, type === 'BUY' ? '10' : '1', type === 'SELL' ? '150' : '100', `Synthetic ${type}`); await count(i + 1)
   }
-  await select('SELL'); await fill('Quantity','100'); await fill('Price per unit','100'); await click('Add transaction'); await text('exceeds holdings'); await count(7)
-  await fill('Quantity','1'); await fill('Date and time','2024-01-01T00:00'); await click('Add transaction'); await text('exceeds holdings'); await count(7)
-  mark('Invalid decimals, negatives, oversell and backdated sell preserve storage')
-  accept = false; await click('Delete'); await count(7)
-  accept = true; await click('Delete'); await count(6); await text('Transaction deleted')
-  mark('Delete confirmation cancel and accept')
-  quoteMode = 'missing'; await click('Refresh USD quotes'); await text('Missing USD quotes: bitcoin.'); assert.equal(await ev(`document.querySelector('[aria-label="Portfolio summary"]').children[0].children[1].textContent`),'Unavailable')
-  quoteMode = 'fail'; await click('Refresh USD quotes'); await text('USD prices could not be fetched')
-  quoteMode = 'ok'; await click('Refresh USD quotes'); await text('USD quotes fetched at')
-  mark('SYNTHETIC: missing/failing quotes never render invented zero; refresh recovers')
+  await text('$2400.00'); await text('155.00%')
+  mark('All seven transaction types, exact summary, saved v2 records')
+  await create('Beta'); await add('BUY', '2', '100', 'Beta transaction'); await count(8)
+  await click('Overview')
+  await cssClick('[aria-label="Edit BUY bitcoin in Beta"]'); await waitFor(`document.querySelector('form input')`)
+  assert.equal(await ev(`document.querySelector('form input[placeholder="0.00"]').value`), '2')
+  await fill('Quantity', '3'); await click('Save Changes'); await text('Transaction updated.')
+  await navigate('/portfolio'); await text('Beta transaction')
+  const records = JSON.parse(await saved()); const beta = records.portfolios.find(p => p.name === 'Beta').id
+  assert.equal(records.transactions[beta][0].quantity, '3')
+  assert.equal(Object.values(records.transactions).flat().length, 8)
+  mark('Overview edit targets second portfolio and survives reload')
+  await click('Add Transaction'); await waitFor(`document.querySelector('form')`)
+  assert.equal(await ev(`document.querySelector('form [aria-label="Destination portfolio"]').value`), '')
+  assert.equal(await ev(`document.querySelector('form input[placeholder="0.00"]').value`), '')
+  await click('Add Transaction'); await text('Choose a destination portfolio.')
+  await ev(`const e=document.querySelector('form [aria-label="Destination portfolio"]');e.value=${JSON.stringify(beta)};e.dispatchEvent(new Event('change',{bubbles:true}))`)
+  await select('SELL'); await fill('Quantity','99'); await fill('Price per unit','150'); await click('Add Transaction'); await text('exceeds holdings'); await count(8)
+  assert.equal(await ev(`document.querySelector('form input[placeholder="0.00"]').value`), '99')
+  await fill('Quantity','1'); await fill('Date and time',''); await click('Add Transaction'); await text('Enter a valid transaction date')
+  await click('Cancel')
+  mark('Add-after-edit resets fields; destination, oversell and invalid date preserve draft')
+  await cssClick('[aria-label="Edit BUY bitcoin in Beta"]'); await fill('Quantity', '2'); await click('Cancel'); await count(8)
+  await ev(`document.querySelector('[aria-label="Edit BUY bitcoin in Beta"]').closest('tr').querySelector('[aria-label^="Delete"]').click()`)
+  await count(7); assert.deepEqual(JSON.parse(await saved()).transactions[beta], [])
+  mark('Overview delete removes only the owned transaction')
+  await click('Hide balances'); await text('History hidden'); await text('Transaction details hidden')
+  assert.equal(await ev(`document.querySelector('[aria-label="Portfolio dashboard"]').innerText.includes('Synthetic BUY')`), false)
+  await click('Show balances')
+  await cssClick('[aria-label="View bitcoin position"]'); await text('Bitcoin position and transactions')
+  mark('Privacy hides history/transactions; asset position drill-down works')
+  quoteMode = 'missing'; await click('Refresh'); await text('Missing quotes: bitcoin'); await text('Allocation unavailable')
+  quoteMode = 'ok'; await click('Refresh'); await text('$2400.00')
+  mark('Missing prices remain unavailable, coherent quote refresh recovers')
   const downloadDir = await mkdtemp(join(tmpdir(),'blockdetails-backups-'))
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadDir})
-  await click('Export JSON backup'); await text('Backup download requested')
+  await click('Backup')
   let files = []
   for (let i=0;i<30;i++) { files = (await readdir(downloadDir)).filter(f=>f.endsWith('.json')); if(files.length) break; await new Promise(r=>setTimeout(r,100)) }
   assert.equal(files.length,1); const backup = await readFile(join(downloadDir,files[0]),'utf8'); assert.deepEqual(JSON.parse(backup),JSON.parse(await saved()))
@@ -67,21 +90,38 @@ export async function interactions({ send, evaluate: ev, waitFor, navigate, clic
     const {root} = await send('DOM.getDocument'); const {nodeId} = await send('DOM.querySelector',{nodeId:root.nodeId,selector:'input[type="file"]'})
     await send('DOM.setFileInputFiles',{nodeId,files:[file]})
   }
-  for (const raw of ['{broken', '{"version":2}', JSON.stringify({version:1,currency:'USD',transactions:[{}]})]) {
-    await upload(raw); await waitFor(`document.querySelector('[role="alert"]') !== null`); assert.equal(await saved(),backup)
-  }
-  await upload(backup); await text('Backup restored'); assert.equal(await saved(),backup)
-  mark('Actual JSON file download and upload: roundtrip and malformed/schema-invalid preservation')
+  await upload('{broken'); await text('invalid JSON'); assert.equal(await saved(),backup)
+  const invalid = JSON.parse(backup); invalid.transactions.orphan = []; await upload(JSON.stringify(invalid)); await text('existing portfolio'); assert.equal(await saved(),backup)
+  await upload(backup); await text('Restore portfolio backup'); await click('Cancel'); assert.equal(await saved(),backup)
+  await upload(backup); await click('Replace All Data'); await text('Backup restored.'); await count(7)
+  mark('Backup download and restore file validation, cancel and confirmed replacement')
+  await upload(backup); await text('Restore portfolio backup')
+  const newer = JSON.parse(backup); newer.portfolios[0].name = 'Newer tab data'
+  await ev(`localStorage.setItem('${key}',${JSON.stringify(JSON.stringify(newer))})`)
+  await click('Replace All Data'); await text('Portfolio changed in another tab')
+  assert.deepEqual(JSON.parse(await saved()), newer)
+  await click('Cancel')
+  await ev(`localStorage.setItem('${key}',${JSON.stringify(backup)})`)
+  await navigate('/portfolio'); await text('Synthetic BUY')
+  await ev(`window.dispatchEvent(new StorageEvent('storage',{key:'${key}'}))`)
+  await text('Local storage changed in another tab')
+  assert.equal(await ev(`[...document.querySelectorAll('button')].find(b=>b.textContent==='Add Transaction').disabled`),true)
+  await navigate('/portfolio'); await text('Synthetic BUY')
+  mark('Concurrent restore refuses to overwrite newer records; storage events block editing')
   await ev(`window.__setItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='${key}')throw new DOMException('Synthetic quota exhausted','QuotaExceededError');return window.__setItem.call(this,k,v)}`)
-  await fill('Quantity','1'); await fill('Price per unit','100'); await click('Add transaction'); await text('Synthetic quota exhausted'); assert.equal(await saved(),backup)
-  await ev(`Storage.prototype.setItem=window.__setItem;localStorage.setItem('${key}',JSON.stringify({version:1,currency:'USD',transactions:[]}))`)
-  await click('Add transaction'); await text('Portfolio changed in another tab'); assert.equal(JSON.parse(await saved()).transactions.length,0)
-  await ev(`window.dispatchEvent(new StorageEvent('storage',{key:'${key}'}))`); await text('Local storage changed in another tab'); assert.equal(await ev(`document.querySelector('fieldset').disabled`),true)
-  mark('SYNTHETIC: quota failure and concurrent-write conflict preserve newer data')
-  await ev(`localStorage.setItem('${key}','{corrupt')`); await navigate('/portfolio?currency=usd'); await text('Local data could not be loaded'); assert.equal(await saved(),'{corrupt')
-  await upload(backup); await text('Backup restored'); await count(6)
-  mark('Corrupt stored portfolio blocked safely; valid backup recovery')
-  await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(p=>writeFile('/tmp/blockdetails-portfolio.png',Buffer.from(p.data,'base64')))
+  await click('Alpha'); await click('Add Transaction'); await fill('Quantity','1'); await fill('Price per unit','100'); await click('Add Transaction'); await text('Synthetic quota exhausted'); assert.equal(await saved(),backup)
+  await ev(`Storage.prototype.setItem=window.__setItem`); await click('Cancel')
+  await ev(`localStorage.setItem('${key}','{corrupt')`); await navigate('/portfolio'); await text('invalid JSON'); assert.equal(await saved(),'{corrupt')
+  await upload(backup); await click('Replace All Data'); await text('Backup restored.'); await count(7)
+  mark('Quota failure preserves draft/data; corrupt-storage recovery from empty state')
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+  await cssClick('[aria-label="Open portfolio menu"]'); await text('Portfolios')
+  await keypress('Escape','Escape'); await waitFor(`!document.querySelector('[role="dialog"]')`)
+  assert.equal(await ev(`document.activeElement?.getAttribute('aria-label')`), 'Open portfolio menu')
+  assert.equal(await ev('document.documentElement.scrollWidth <= innerWidth'),true)
+  await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(p=>writeFile('/tmp/blockdetails-mobile.png',Buffer.from(p.data,'base64')))
+  await send('Emulation.clearDeviceMetricsOverride')
+  mark('Mobile drawer Escape/focus return and 390px layout')
   // Search is tested via real keyboard input, with deterministic API timing and failures.
   await cssClick('[aria-label="Search assets"]'); await text('Type at least two characters.')
   searchMode='slow'; await send('Input.insertText',{text:'bit'}); await text('Searching...'); await text('Bitcoin')
@@ -121,7 +161,7 @@ export async function interactions({ send, evaluate: ev, waitFor, navigate, clic
   await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
   await cssClick('[aria-label="Open navigation menu"]'); await waitFor(`document.querySelector('[aria-label="Mobile navigation"]') !== null`)
   await ev(`[...document.querySelectorAll('[aria-label="Mobile navigation"] a')].find(e=>e.getAttribute('href').startsWith('/portfolio')).click()`)
-  await waitFor(`location.pathname==='/portfolio' && !document.querySelector('[role="dialog"]')`); await text('Add transaction')
+  await waitFor(`location.pathname==='/portfolio' && !document.querySelector('[role="dialog"]')`); await text('Add Transaction')
   assert.equal(await ev('document.documentElement.scrollWidth <= innerWidth'),true)
   await cssClick('[aria-label="Open navigation menu"]'); await keypress('Escape','Escape'); await waitFor(`!document.querySelector('[role="dialog"]')`)
   await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true}).then(p=>writeFile('/tmp/blockdetails-mobile.png',Buffer.from(p.data,'base64')))

@@ -5,6 +5,8 @@ import {
   loadPortfolioData,
   savePortfolioData,
   createPortfolio,
+  parsePortfolioData,
+  PORTFOLIO_KEY,
   type PortfolioData,
   type Portfolio,
   type PortfolioTransaction,
@@ -19,12 +21,13 @@ type PortfolioContextType = {
   notice: string
   setError: (msg: string) => void
   setNotice: (msg: string) => void
-  addPortfolio: (name: string) => Portfolio
-  renamePortfolio: (id: string, name: string) => void
-  deletePortfolio: (id: string) => void
-  addTransaction: (portfolioId: string, tx: PortfolioTransaction) => void
-  updateTransaction: (portfolioId: string, tx: PortfolioTransaction) => void
-  removeTransaction: (portfolioId: string, txId: string) => void
+  addPortfolio: (name: string) => Portfolio | null
+  renamePortfolio: (id: string, name: string) => boolean
+  deletePortfolio: (id: string) => boolean
+  addTransaction: (portfolioId: string, tx: PortfolioTransaction) => boolean
+  updateTransaction: (portfolioId: string, tx: PortfolioTransaction) => boolean
+  removeTransaction: (portfolioId: string, txId: string) => boolean
+  restore: (raw: string, expectedRaw: string | null) => boolean
   getTransactions: (portfolioId: string) => PortfolioTransaction[]
 }
 
@@ -49,8 +52,10 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     try {
       const result = loadPortfolioData(localStorage)
       savedRaw.current = result.raw
+      setRaw(result.raw)
       setData(result.data)
     } catch (e) {
+      try { savedRaw.current = localStorage.getItem(PORTFOLIO_KEY); setRaw(savedRaw.current) } catch { /* Storage is inaccessible. */ }
       setBlocked(true)
       setError(e instanceof Error ? e.message : 'Local data could not be loaded.')
     }
@@ -83,15 +88,14 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     }
   }, [ready, blocked])
 
-  const addPortfolio = useCallback((name: string): Portfolio => {
+  const addPortfolio = useCallback((name: string): Portfolio | null => {
     const p = createPortfolio(name, data.portfolios.length)
     const next: PortfolioData = {
       ...data,
       portfolios: [...data.portfolios, p],
       transactions: { ...data.transactions, [p.id]: [] },
     }
-    commit(next, `Portfolio "${p.name}" created.`)
-    return p
+    return commit(next, `Portfolio "${p.name}" created.`) ? p : null
   }, [data, commit])
 
   const renamePortfolio = useCallback((id: string, name: string) => {
@@ -99,7 +103,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
       ...data,
       portfolios: data.portfolios.map(p => p.id === id ? { ...p, name } : p),
     }
-    commit(next, 'Portfolio renamed.')
+    return commit(next, 'Portfolio renamed.')
   }, [data, commit])
 
   const deletePortfolio = useCallback((id: string) => {
@@ -111,19 +115,19 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
       portfolios: data.portfolios.filter(p => p.id !== id),
       transactions: remainingTxs,
     }
-    commit(next, 'Portfolio deleted.')
+    return commit(next, 'Portfolio deleted.')
   }, [data, commit])
 
-  const addTransaction = useCallback((portfolioId: string, tx: PortfolioTransaction) => {
+  const addTransaction = useCallback((portfolioId: string, tx: PortfolioTransaction): boolean => {
     const existing = data.transactions[portfolioId] ?? []
     const next: PortfolioData = {
       ...data,
       transactions: { ...data.transactions, [portfolioId]: [...existing, tx] },
     }
-    commit(next, 'Transaction added.')
+    return commit(next, 'Transaction added.')
   }, [data, commit])
 
-  const updateTransaction = useCallback((portfolioId: string, tx: PortfolioTransaction) => {
+  const updateTransaction = useCallback((portfolioId: string, tx: PortfolioTransaction): boolean => {
     const existing = data.transactions[portfolioId] ?? []
     const next: PortfolioData = {
       ...data,
@@ -132,10 +136,10 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         [portfolioId]: existing.map(t => t.id === tx.id ? tx : t),
       },
     }
-    commit(next, 'Transaction updated.')
+    return commit(next, 'Transaction updated.')
   }, [data, commit])
 
-  const removeTransaction = useCallback((portfolioId: string, txId: string) => {
+  const removeTransaction = useCallback((portfolioId: string, txId: string): boolean => {
     const existing = data.transactions[portfolioId] ?? []
     const next: PortfolioData = {
       ...data,
@@ -144,8 +148,25 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         [portfolioId]: existing.filter(t => t.id !== txId),
       },
     }
-    commit(next, 'Transaction deleted.')
+    return commit(next, 'Transaction deleted.')
   }, [data, commit])
+
+  const restore = (backup: string, expectedRaw: string | null): boolean => {
+    try {
+      const next = parsePortfolioData(backup)
+      const persisted = savePortfolioData(localStorage, next, expectedRaw)
+      savedRaw.current = persisted
+      setRaw(persisted)
+      setData(next)
+      setBlocked(false)
+      setError('')
+      setNotice('Backup restored.')
+      return true
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Restore failed.')
+      return false
+    }
+  }
 
   const getTransactions = useCallback((portfolioId: string): PortfolioTransaction[] => {
     return data.transactions[portfolioId] ?? []
@@ -154,7 +175,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   return (
     <PortfolioContext.Provider value={{
       data, raw, ready, blocked, error, notice, setError, setNotice,
-      addPortfolio, renamePortfolio, deletePortfolio,
+      addPortfolio, renamePortfolio, deletePortfolio, restore,
       addTransaction, updateTransaction, removeTransaction, getTransactions,
     }}>
       {children}

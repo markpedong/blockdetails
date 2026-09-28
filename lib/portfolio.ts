@@ -119,6 +119,8 @@ export type PortfolioHolding = {
   cost: bigint
   realized: bigint
   averageCost: bigint
+  trackedCost: bigint
+  profitPercent: string | null
   marketValue: bigint | null
   unrealized: bigint | null
   allocation: string | null
@@ -138,10 +140,10 @@ export type PortfolioSummary = {
 
 export function calculatePortfolio(input: readonly PortfolioTransaction[], quotes: Record<string, unknown> = {}): PortfolioSummary {
   const transactions = validateTransactions(input)
-  const positions = new Map<string, { assetId: string; quantity: bigint; cost: bigint; realized: bigint }>()
+  const positions = new Map<string, { assetId: string; quantity: bigint; cost: bigint; realized: bigint; trackedCost: bigint }>()
   let trackedCost = ZERO
   for (const t of transactions.map((t, order) => ({ ...t, order })).sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order)) {
-    const position = positions.get(t.assetId) ?? { assetId: t.assetId, quantity: ZERO, cost: ZERO, realized: ZERO }
+    const position = positions.get(t.assetId) ?? { assetId: t.assetId, quantity: ZERO, cost: ZERO, realized: ZERO, trackedCost: ZERO }
     const quantity = decimal(t.quantity, 'Quantity')
     const gross = quantity * decimal(t.price, 'Price')
     const fees = decimal(t.fees, 'Fees') * Q
@@ -154,18 +156,20 @@ export function calculatePortfolio(input: readonly PortfolioTransaction[], quote
       else {
         position.realized -= fees
         trackedCost += fees - removedCost
+        position.trackedCost += fees - removedCost
       }
     } else {
       position.quantity += quantity
       position.cost += gross + fees
       trackedCost += gross + fees
+      position.trackedCost += gross + fees
     }
     positions.set(t.assetId, position)
   }
   const holdings: PortfolioHolding[] = [...positions.values()].sort((a, b) => a.assetId.localeCompare(b.assetId)).map(p => {
     const quote = quoteUnits(quotes[p.assetId])
     const marketValue = p.quantity === ZERO ? ZERO : quote === null ? null : p.quantity * quote
-    return { ...p, averageCost: p.quantity > ZERO ? p.cost * Q / p.quantity : ZERO, marketValue, unrealized: marketValue === null ? null : marketValue - p.cost, allocation: null }
+    return { ...p, averageCost: p.quantity > ZERO ? p.cost * Q / p.quantity : ZERO, marketValue, unrealized: marketValue === null ? null : marketValue - p.cost, allocation: null, profitPercent: marketValue === null ? null : percent(p.realized + marketValue - p.cost, p.trackedCost) }
   })
   const cost = holdings.reduce((sum, p) => sum + p.cost, ZERO)
   const realized = holdings.reduce((sum, p) => sum + p.realized, ZERO)
@@ -180,27 +184,46 @@ export function calculatePortfolio(input: readonly PortfolioTransaction[], quote
 // --- Serialization ---
 
 export function serializePortfolioData(data: PortfolioData): string {
-  // Validate all transactions before serializing
-  for (const txs of Object.values(data.transactions)) {
-    validateTransactions(txs)
-    calculatePortfolio(txs)
-  }
-  return JSON.stringify(data, null, 2)
+  const raw = JSON.stringify(data, null, 2)
+  parsePortfolioData(raw)
+  return raw
 }
 
 export function parsePortfolioData(raw: string): PortfolioData {
-  if (raw.length > MAX_BACKUP_BYTES) throw new Error('Backup is too large (8 MB maximum).')
+  if (new TextEncoder().encode(raw).length > MAX_BACKUP_BYTES) throw new Error('Backup is too large (8 MB maximum).')
   let parsed: unknown
   try { parsed = JSON.parse(raw) } catch { throw new Error('Portfolio contains invalid JSON.') }
   if (!parsed || typeof parsed !== 'object') throw new Error('Invalid portfolio backup.')
   const data = parsed as Record<string, unknown>
   if (data.version !== 2) throw new Error('Only version 2 portfolio backups are supported.')
-  if (!Array.isArray(data.portfolios) || !data.portfolios.every(p => p && typeof p === 'object' && typeof p.id === 'string' && typeof p.name === 'string')) {
-    throw new Error('Invalid portfolios in backup.')
-  }
-  if (!data.transactions || typeof data.transactions !== 'object') throw new Error('Invalid transactions in backup.')
-  for (const txs of Object.values(data.transactions)) validateTransactions(txs)
-  return parsed as PortfolioData
+  if (!Array.isArray(data.portfolios) || data.portfolios.length > 100) throw new Error('At most 100 portfolios are supported.')
+  const ids = new Set<string>()
+  const portfolios = data.portfolios.map((p: unknown): Portfolio => {
+    if (!p || typeof p !== 'object') throw new Error('Invalid portfolio.')
+    const item = p as Record<string, unknown>
+    if (typeof item.id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(item.id) || ids.has(item.id)) throw new Error('Invalid or duplicate portfolio ID.')
+    if (typeof item.name !== 'string' || !item.name.trim() || item.name.length > 100) throw new Error('Portfolio name must contain 1–100 characters.')
+    if (typeof item.color !== 'string' || !/^#[a-fA-F0-9]{6}$/.test(item.color)) throw new Error('Invalid portfolio color.')
+    if (typeof item.createdAt !== 'string' || !Number.isFinite(Date.parse(item.createdAt)) || new Date(item.createdAt).toISOString() !== item.createdAt) throw new Error('Invalid portfolio creation date.')
+    ids.add(item.id)
+    return { id: item.id, name: item.name, color: item.color, createdAt: item.createdAt }
+  })
+  if (!data.transactions || typeof data.transactions !== 'object' || Array.isArray(data.transactions)) throw new Error('Invalid transactions in backup.')
+  const entries = Object.entries(data.transactions)
+  if (entries.length !== ids.size || entries.some(([id]) => !ids.has(id))) throw new Error('Transactions must belong to an existing portfolio.')
+  const transactions = Object.fromEntries(entries.map(([id, input]) => {
+    const txs = validateTransactions(input)
+    calculatePortfolio(txs)
+    return [id, txs]
+  }))
+  return { version: 2, portfolios, transactions }
+}
+
+// The same exact arithmetic drives previews and accounting.
+export function transactionTotal(type: TransactionType, quantity: string, price: string, fees: string): bigint {
+  const fee = decimal(fees, 'Fees') * Q
+  const gross = decimal(quantity, 'Quantity') * decimal(price, 'Price')
+  return type === 'SELL' ? gross - fee : ['BUY', 'TRANSFER_IN'].includes(type) ? gross + fee : fee
 }
 
 // --- Migration from v1 ---
@@ -217,9 +240,12 @@ function parseV1Transactions(raw: string): PortfolioTransaction[] {
   return transactions
 }
 
-export function migrateV1ToV2(storage: Pick<Storage, 'getItem' | 'removeItem'>): PortfolioData | null {
+export function migrateV1ToV2(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): PortfolioData | null {
   const v1Raw = storage.getItem(PORTFOLIO_KEY_V1)
   if (v1Raw === null) return null
+  const existingV2 = storage.getItem(PORTFOLIO_KEY)
+  // Never overwrite an existing (even corrupt) v2 envelope during migration.
+  if (existingV2 !== null) return parsePortfolioData(existingV2)
   const transactions = parseV1Transactions(v1Raw)
   const defaultPortfolio: Portfolio = {
     id: crypto.randomUUID(),
@@ -227,26 +253,27 @@ export function migrateV1ToV2(storage: Pick<Storage, 'getItem' | 'removeItem'>):
     color: PORTFOLIO_COLORS[0],
     createdAt: new Date().toISOString(),
   }
-  storage.removeItem(PORTFOLIO_KEY_V1)
-  return {
+  const migrated: PortfolioData = {
     version: 2,
     portfolios: [defaultPortfolio],
     transactions: { [defaultPortfolio.id]: transactions },
   }
+  // Persist v2 before retiring v1; preserve v1 if write fails
+  const raw = serializePortfolioData(migrated)
+  storage.setItem(PORTFOLIO_KEY, raw)
+  if (storage.getItem(PORTFOLIO_KEY) !== raw) throw new Error('Migration could not be verified. Original data was preserved.')
+  storage.removeItem(PORTFOLIO_KEY_V1)
+  return migrated
 }
 
 // --- Load / Save ---
 
-export function loadPortfolioData(storage: Pick<Storage, 'getItem' | 'removeItem'>): { data: PortfolioData; raw: string | null } {
-  // Try migration first
+export function loadPortfolioData(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): { data: PortfolioData; raw: string | null } {
+  const existing = storage.getItem(PORTFOLIO_KEY)
+  if (existing !== null) return { data: parsePortfolioData(existing), raw: existing }
   const migrated = migrateV1ToV2(storage)
-  if (migrated) {
-    const raw = serializePortfolioData(migrated)
-    return { data: migrated, raw }
-  }
-  const raw = storage.getItem(PORTFOLIO_KEY)
-  if (raw === null) return { data: { version: 2, portfolios: [], transactions: {} }, raw: null }
-  return { data: parsePortfolioData(raw), raw }
+  if (migrated) return { data: migrated, raw: storage.getItem(PORTFOLIO_KEY) }
+  return { data: { version: 2, portfolios: [], transactions: {} }, raw: null }
 }
 
 export function savePortfolioData(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, data: PortfolioData, expectedRaw: string | null): string {
@@ -272,13 +299,85 @@ export function getPortfolioTransactions(data: PortfolioData, portfolioId: strin
 }
 
 // Aggregate holdings across all portfolios (for Overview mode)
+// Calculates each portfolio independently, then merges results
 export function aggregateHoldings(
   data: PortfolioData,
   quotes: Record<string, unknown>
 ): PortfolioSummary {
-  const allTxs: PortfolioTransaction[] = []
+  const allHoldings = new Map<string, { assetId: string; quantity: bigint; cost: bigint; realized: bigint; trackedCost: bigint }>()
+  let totalRealized = ZERO
+  let totalTrackedCost = ZERO
+  let hasMissingPrices = false
+
   for (const txs of Object.values(data.transactions)) {
-    allTxs.push(...txs)
+    const summary = calculatePortfolio(txs, quotes)
+    totalRealized += summary.realized
+    totalTrackedCost += summary.trackedCost
+    if (summary.marketValue === null) hasMissingPrices = true
+    for (const h of summary.holdings) {
+      const existing = allHoldings.get(h.assetId) ?? { assetId: h.assetId, quantity: ZERO, cost: ZERO, realized: ZERO, trackedCost: ZERO }
+      existing.quantity += h.quantity
+      existing.cost += h.cost
+      existing.realized += h.realized
+      existing.trackedCost += h.trackedCost
+      allHoldings.set(h.assetId, existing)
+    }
   }
-  return calculatePortfolio(allTxs, quotes)
+
+  const holdings: PortfolioHolding[] = [...allHoldings.values()].sort((a, b) => a.assetId.localeCompare(b.assetId)).map(p => {
+    const quote = quoteUnits(quotes[p.assetId])
+    const marketValue = p.quantity === ZERO ? ZERO : quote === null ? null : p.quantity * quote
+    return { ...p, averageCost: p.quantity > ZERO ? p.cost * Q / p.quantity : ZERO, marketValue, unrealized: marketValue === null ? null : marketValue - p.cost, allocation: null, profitPercent: marketValue === null ? null : percent(p.realized + marketValue - p.cost, p.trackedCost) }
+  })
+  const cost = holdings.reduce((sum, p) => sum + p.cost, ZERO)
+  const missingPrices = holdings.filter(p => p.marketValue === null).map(p => p.assetId)
+  const marketValue = hasMissingPrices || missingPrices.length ? null : holdings.reduce((sum, p) => sum + (p.marketValue ?? ZERO), ZERO)
+  const unrealized = marketValue === null ? null : marketValue - cost
+  const totalProfit = unrealized === null ? null : totalRealized + unrealized
+  for (const p of holdings) p.allocation = marketValue !== null && p.marketValue !== null ? percent(p.marketValue, marketValue) : null
+  return { holdings, cost, realized: totalRealized, marketValue, unrealized, totalProfit, trackedCost: totalTrackedCost, profitPercent: totalProfit === null ? null : percent(totalProfit, totalTrackedCost), missingPrices }
+}
+
+export type PortfolioHistoryPoint = { timestamp: number; value: number | null }
+
+/** As-of prices only. Missing/old samples are gaps; zero holdings still value to zero. */
+export function portfolioHistory(
+  transactions: readonly PortfolioTransaction[],
+  histories: Record<string, [number, number][]>,
+  start: number,
+  end: number,
+  maxPriceAge = 2 * 3600_000,
+): PortfolioHistoryPoint[] {
+  const txs = [...transactions].sort((a, b) => a.date.localeCompare(b.date))
+  const times = new Set([start, end])
+  const series = Object.fromEntries(Object.entries(histories).map(([id, samples]) => {
+    const sorted = samples.filter(([ts, price]) => Number.isFinite(ts) && Number.isFinite(price) && price >= 0).sort((a, b) => a[0] - b[0])
+    for (const [ts] of sorted) if (ts >= start && ts <= end) times.add(ts)
+    return [id, sorted]
+  }))
+  for (const tx of txs) { const ts = Date.parse(tx.date); if (ts >= start && ts <= end) times.add(ts) }
+  const holdings = new Map<string, bigint>()
+  const indices = new Map<string, number>()
+  let cursor = 0
+  return [...times].sort((a, b) => a - b).map(timestamp => {
+    while (cursor < txs.length && Date.parse(txs[cursor].date) <= timestamp) {
+      const tx = txs[cursor++]
+      const sign = tx.type === 'SELL' || tx.type === 'TRANSFER_OUT' ? -BigInt(1) : BigInt(1)
+      holdings.set(tx.assetId, (holdings.get(tx.assetId) ?? ZERO) + sign * decimal(tx.quantity, 'Quantity'))
+    }
+    let value = ZERO
+    for (const [id, quantity] of holdings) {
+      if (quantity === ZERO) continue
+      if (quantity < ZERO) return { timestamp, value: null }
+      const samples = series[id] ?? []
+      let i = indices.get(id) ?? -1
+      while (i + 1 < samples.length && samples[i + 1][0] <= timestamp) i++
+      indices.set(id, i)
+      const sample = samples[i]
+      const price = sample ? quoteUnits(sample[1]) : null
+      if (!sample || timestamp - sample[0] > maxPriceAge || price === null) return { timestamp, value: null }
+      value += quantity * price
+    }
+    return { timestamp, value: Number(formatUnits(value, MONEY_SCALE, 18)) }
+  })
 }

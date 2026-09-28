@@ -11,12 +11,10 @@ import { Input } from '@/components/ui/input'
 type SidebarProps = {
   selectedId: string | null  // null = Overview
   onSelect: (id: string | null) => void
-  isMobileMenuOpen?: boolean
-  onMobileMenuClose?: () => void
 }
 
-export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMobileMenuClose }: SidebarProps) {
-  const { data, addPortfolio, renamePortfolio, deletePortfolio } = usePortfolio()
+export function PortfolioSidebar({ selectedId, onSelect }: SidebarProps) {
+  const { data, addPortfolio, renamePortfolio, deletePortfolio, blocked, error, setError } = usePortfolio()
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -26,6 +24,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
   const handleCreate = () => {
     if (!newName.trim()) return
     const p = addPortfolio(newName.trim())
+    if (!p) return
     setNewName('')
     setShowCreate(false)
     onSelect(p.id)
@@ -33,14 +32,14 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
 
   const handleRename = () => {
     if (!editingId || !editName.trim()) return
-    renamePortfolio(editingId, editName.trim())
+    if (!renamePortfolio(editingId, editName.trim())) return
     setEditingId(null)
     setEditName('')
   }
 
   const handleDelete = () => {
     if (!confirmDeleteId) return
-    deletePortfolio(confirmDeleteId)
+    if (!deletePortfolio(confirmDeleteId)) return
     if (selectedId === confirmDeleteId) onSelect(null)
     setConfirmDeleteId(null)
   }
@@ -50,7 +49,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
       {/* Overview button */}
       <div className="p-3">
         <button
-          onClick={() => { onSelect(null); onMobileMenuClose?.() }}
+          onClick={() => { onSelect(null); }}
           className={cn(
             'w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium transition-colors',
             selectedId === null
@@ -71,7 +70,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
           <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
             My Portfolios ({data.portfolios.length})
           </span>
-          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setShowCreate(true)} aria-label="Create portfolio">
+          <Button variant="ghost" size="icon" className="h-6 w-6" disabled={blocked} onClick={() => { setError(''); setShowCreate(true) }} aria-label="Create portfolio">
             <Plus className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -83,6 +82,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
         )}
 
         <div className="space-y-1">
+          {editingId && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           {data.portfolios.map(p => {
             const isSelected = selectedId === p.id
             const isEditing = editingId === p.id
@@ -92,7 +92,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
                 {isEditing ? (
                   <div className="flex items-center gap-1 px-2 py-1.5">
                     <Input
-                      value={editName}
+                      aria-label="New portfolio name" maxLength={100} value={editName}
                       onChange={e => setEditName(e.target.value)}
                       className="h-7 text-xs flex-1"
                       autoFocus
@@ -106,41 +106,13 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
                     </Button>
                   </div>
                 ) : (
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => { onSelect(p.id); onMobileMenuClose?.() }}
-                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(p.id); onMobileMenuClose?.() } }}
-                    className={cn(
-                      'w-full text-left px-3 py-2 rounded-lg text-sm transition-colors group cursor-pointer',
-                      isSelected
-                        ? 'bg-primary/10 text-primary'
-                        : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
-                    )}
-                    aria-current={isSelected ? 'page' : undefined}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />
-                      <span className="truncate flex-1">{p.name}</span>
-                      <div className="hidden group-hover:flex items-center gap-0.5">
-                        <Button
-                          variant="ghost" size="icon" className="h-5 w-5"
-                          onClick={e => { e.stopPropagation(); setEditingId(p.id); setEditName(p.name) }}
-                          aria-label={`Rename ${p.name}`}
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </Button>
-                        {data.portfolios.length > 1 && (
-                          <Button
-                            variant="ghost" size="icon" className="h-5 w-5 text-muted-foreground hover:text-destructive"
-                            onClick={e => { e.stopPropagation(); setConfirmDeleteId(p.id) }}
-                            aria-label={`Delete ${p.name}`}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
+                  <div className={cn('flex items-center gap-1 rounded-lg px-2 py-1', isSelected && 'bg-primary/10 text-primary')}>
+                    <button className="flex items-center gap-2 min-w-0 flex-1 text-left py-2 text-sm" onClick={() => onSelect(p.id)} aria-current={isSelected ? 'page' : undefined}>
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
+                      <span className="truncate">{p.name}</span>
+                    </button>
+                    <Button disabled={blocked} variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setError(''); setEditingId(p.id); setEditName(p.name) }} aria-label={`Rename ${p.name}`}><Pencil className="h-3.5 w-3.5" /></Button>
+                    <Button disabled={blocked} variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setError(''); setConfirmDeleteId(p.id) }} aria-label={`Delete ${p.name}`}><Trash2 className="h-3.5 w-3.5" /></Button>
                   </div>
                 )}
               </div>
@@ -157,7 +129,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
             <label className="space-y-1 text-sm">
               Portfolio name
               <Input
-                value={newName}
+                maxLength={100} value={newName}
                 onChange={e => setNewName(e.target.value)}
                 placeholder="e.g. Long-Term Holdings"
                 autoFocus
@@ -165,6 +137,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
               />
             </label>
           </div>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCreate(false)}>Cancel</Button>
             <Button onClick={handleCreate} disabled={!newName.trim()}>Create</Button>
@@ -179,6 +152,7 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
           <p className="text-sm text-muted-foreground py-2">
             This will permanently delete &ldquo;{data.portfolios.find(p => p.id === confirmDeleteId)?.name}&rdquo; and all its transactions. This cannot be undone.
           </p>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmDeleteId(null)}>Cancel</Button>
             <Button variant="destructive" onClick={handleDelete}>Delete</Button>
@@ -187,31 +161,6 @@ export function PortfolioSidebar({ selectedId, onSelect, isMobileMenuOpen, onMob
       </Dialog>
     </div>
   )
-
-  // If mobile menu wrapper is needed
-  if (isMobileMenuOpen !== undefined) {
-    return (
-      <>
-        {/* Mobile overlay */}
-        {isMobileMenuOpen && (
-          <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={onMobileMenuClose} />
-        )}
-        {/* Mobile sidebar */}
-        <div className={cn(
-          'fixed top-0 left-0 z-50 h-full w-64 bg-card border-r border-border transform transition-transform duration-200 lg:hidden',
-          isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        )}>
-          <div className="flex items-center justify-between p-3 border-b border-border">
-            <span className="text-sm font-semibold">Portfolios</span>
-            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onMobileMenuClose}>
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-          {sidebarContent}
-        </div>
-      </>
-    )
-  }
 
   return sidebarContent
 }

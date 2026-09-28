@@ -26,6 +26,19 @@ Rankings, currency selection, search, global metrics, coin details/metadata, his
 
 Portfolio is **local-only USD accounting**, not an exchange or synced account. It supports BUY, SELL, TRANSFER_IN, TRANSFER_OUT, REWARD, AIRDROP and STAKING_REWARD; asset ID, decimal quantity/price/fee, time and notes; edit/delete with validation; JSON backup/restore. Weighted-average cost and BigInt arithmetic calculate holdings, cost, invested value, valuation, realized/unrealized/total P&L, percentages and allocations. Missing prices make valuation unavailable, not zero. Rewards use zero purchase basis; transfers carry cost without pretending to be sales. Full policy is shown in `/portfolio`; this is not a tax engine. Export backups before clearing browser storage.
 
+### Portfolio behavior
+
+- Create, rename and delete portfolios. Overview aggregates independently calculated cost bases. Adding from Overview requires a destination; edit/delete retain transaction ownership.
+- Search assets or enter canonical IDs. Current-price autofill never replaces a manually entered price and is labeled as current, not historical. Exact decimal previews subtract SELL fees. Invalid dates, oversells and failed saves keep the form open with the original draft.
+- Holdings include average acquisition price, total per-asset P&L and return percentage. Select a holding for its position and filtered transaction history (25 records per page). Best/worst performers rank lifetime USD P&L, including closed positions. Zero-basis percentage returns are unavailable.
+- Quotes and holding metadata share one batched snapshot, refreshed manually or every two minutes while the page is visible. The UI reports fetch time, provider caching, missing prices and stale/error states. Portfolio accounting stays USD regardless of the global currency selector.
+- History supports 24H/7D/30D/90D/1Y subject to provider entitlement. As-of prices are never taken from the future; samples older than two hours (48 hours for 1Y daily data) create gaps. Full exits retain zero-balance points. The 24H view shows endpoint balance change only when both endpoints are available; it includes purchases/sales/transfers and is **not** investment return. No cash balance or flow-adjusted return is inferred.
+- Privacy mode hides portfolio money, quantities, history and transaction details. Public market prices and allocation percentages remain visible. Editing requires showing balances.
+- JSON restore is available even on empty or corrupt-storage screens. Imports validate the entire envelope, portfolio ownership and accounting before confirmation/replacement. Limits: 100 portfolios, 5,000 transactions per portfolio, 8 MB UTF-8 backups. Failed validation/writes and concurrent changes preserve existing records. Backup exports the stored envelope, including corrupt data for recovery.
+- Migration writes and verifies v2 before removing v1. Existing v2 is authoritative and retains its exact concurrency token; corrupt v2 is preserved for explicit recovery rather than silently overwritten.
+- The mobile portfolio menu uses the shared accessible Sheet, with Escape/focus return. Rename/delete actions are visible to keyboard and touch users.
+
+
 ## Data flow
 
 `provider HTTP -> adapters/validation -> central capability router -> normalized crypto service -> server components / route handlers`
@@ -76,4 +89,7 @@ pnpm test:runtime
 
 `test:runtime` starts/stops a production server, runs paced real HTTP checks, then installed Chrome in a disposable profile. Set `CHROME_BIN` if Chrome is not in a supported default location; `BLOCKDETAILS_PORT` changes3100. Browser checks exercise portfolio add/edit/reload/oversell, watchlist persistence, page rendering/mobile width and uncaught exceptions. Public API quotas may cause explicit degraded-state UI; API tests still fail if a required live endpoint returns503. Standalone `test:live` and `test:browser` target `BLOCKDETAILS_URL` (default localhost3100). `SKIP_LIVE=1` runs browser-only; `RUNTIME_DEV=1` enables non-minified diagnosis.
 
-Verified2026-09-20:41 unit tests, lint, typecheck, production build;12 live data operations200 and3 invalid queries400; production browser checks passed with no uncaught exceptions. CMC public listings/quotes/details/global were independently confirmed live. Paid CMC paths were not live-verified. These checks do not establish universal asset mapping, unlimited provider availability or complete CoinMarketCap feature parity.
+Historical verification 2026-09-20: 41 unit tests, lint, typecheck, production build;12 live data operations200 and3 invalid queries400; production browser checks passed with no uncaught exceptions. CMC public listings/quotes/details/global were independently confirmed live. Paid CMC paths were not live-verified. These checks do not establish universal asset mapping, unlimited provider availability or complete CoinMarketCap feature parity.
+
+
+Verified 2026-09-21 after the portfolio fixes: 64 unit tests, clean lint/typecheck, production build and `SKIP_LIVE=1 BLOCKDETAILS_PORT=3102 pnpm test:runtime` passed. The browser run covered 16 check groups, including seven transaction types, multi-portfolio ownership, edit/reset/failure behavior, JSON download/restore, corrupt-storage recovery, cross-tab protection, privacy and 390px navigation/focus. API interception uses explicit synthetic fixtures; this does not re-verify live provider quotas or paid entitlements. A benign CDP interception cancellation during navigation is filtered separately from application exceptions; no application console errors were recorded.

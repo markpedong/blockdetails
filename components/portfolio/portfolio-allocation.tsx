@@ -9,19 +9,20 @@ type AllocationMode = 'token' | 'portfolio'
 type AllocationPanelProps = {
   summary: PortfolioSummary
   portfolioMode: boolean  // true = Overview mode (show portfolio allocation tab)
-  portfolioValues?: { name: string; value: bigint; color: string }[]
+  portfolioValues?: { name: string; value: bigint | null; color: string }[]
 }
 
 const CHART_COLORS = ['--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5']
 
 export function PortfolioAllocation({ summary, portfolioMode, portfolioValues }: AllocationPanelProps) {
-  const [mode, setMode] = useState<AllocationMode>(portfolioMode ? 'token' : 'token')
+  const [selectedMode, setMode] = useState<AllocationMode>('portfolio')
+  const mode = portfolioMode ? selectedMode : 'token'
 
   const holdings = summary.holdings.filter(h => h.quantity > BigInt(0) && h.marketValue !== null)
   const totalValue = summary.marketValue
 
   // Token allocation
-  const tokenAllocations = holdings
+  const tokenAllocations: { label: string; value: bigint; pct: string; color?: string }[] = holdings
     .map(h => ({
       label: h.assetId,
       value: h.marketValue!,
@@ -40,12 +41,12 @@ export function PortfolioAllocation({ summary, portfolioMode, portfolioValues }:
 
   const displayTokens = [
     ...mainTokens,
-    ...(othersValue > BigInt(0) ? [{ label: 'Others', value: othersValue, pct: (Number(othersPct) / 100).toFixed(2) }] : []),
+    ...(othersValue > BigInt(0) ? [{ label: 'Others', value: othersValue, pct: (Number(othersPct) / 100).toFixed(2), color: 'var(--muted-foreground)' }] : []),
   ]
 
-  // Portfolio allocation
+  // Portfolio allocation — filter out zero-value and missing-price portfolios
   const portfolioAllocations = portfolioValues
-    ?.filter(p => p.value > BigInt(0))
+    ?.filter((p): p is { name: string; value: bigint; color: string } => p.value !== null && p.value > BigInt(0))
     .map(p => ({
       label: p.name,
       value: p.value,
@@ -75,7 +76,7 @@ export function PortfolioAllocation({ summary, portfolioMode, portfolioValues }:
         )}
       </div>
 
-      {currentAlloc.length === 0 ? (
+      {totalValue === null ? <p className="text-sm text-muted-foreground">Allocation unavailable until all holdings have quotes.</p> : currentAlloc.length === 0 ? (
         <p className="text-sm text-muted-foreground py-4 text-center">No allocation data</p>
       ) : (
         <div className="flex items-center gap-4">
@@ -94,7 +95,7 @@ export function PortfolioAllocation({ summary, portfolioMode, portfolioValues }:
                       key={i}
                       cx="18" cy="18" r="15.915"
                       fill="none"
-                      stroke={colorVar}
+                      stroke={a.color ?? colorVar}
                       strokeWidth="3.5"
                       strokeDasharray={dash}
                       strokeDashoffset={-offset}
@@ -111,12 +112,10 @@ export function PortfolioAllocation({ summary, portfolioMode, portfolioValues }:
           {/* Legend */}
           <div className="flex-1 space-y-1.5 min-w-0">
             {currentAlloc.map((a, i) => (
-              <div key={a.label} className="flex items-center gap-2 text-xs">
+              <div key={`${a.label}-${i}`} className="flex items-center gap-2 text-xs">
                 <span
                   className="w-2 h-2 rounded-full flex-shrink-0"
-                  style={{ backgroundColor: mode === 'portfolio'
-                    ? (portfolioAllocations.find(p => p.label === a.label)?.color ?? `var(${CHART_COLORS[i % CHART_COLORS.length]})`)
-                    : `var(${CHART_COLORS[i % CHART_COLORS.length]})` }}
+                  style={{ backgroundColor: a.color ?? `var(${CHART_COLORS[i % CHART_COLORS.length]})` }}
                 />
                 <span className="truncate flex-1">{a.label}</span>
                 <span className="tabular-nums text-muted-foreground">{a.pct}%</span>
